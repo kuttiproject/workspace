@@ -10,7 +10,8 @@ var (
 	workspace = ""
 )
 
-// Set sets the workspace to the path specified.
+// Set sets the workspace to the path specified. If the path does not exist,
+// it is created, with any missing parents.
 // Config and Cache directories will be set as subdirectories under the specified path,
 // called kutti-config and kutti-cache respectively.
 func Set(workspacepath string) error {
@@ -32,7 +33,7 @@ func Reset() {
 }
 
 // ConfigDir returns the full path where config files reside.
-// If the directory does not exist, it is created.
+// If the directory does not exist, it is created, with any missing parents.
 func ConfigDir() (string, error) {
 	if workspace == "" {
 		return defaultconfigdir()
@@ -42,7 +43,7 @@ func ConfigDir() (string, error) {
 }
 
 // CacheDir returns the location where cached files should reside.
-// If the directory does not exist, it is created.
+// If the directory does not exist, it is created, with any missing parents.
 func CacheDir() (string, error) {
 	if workspace == "" {
 		return defaultcachedir()
@@ -97,7 +98,10 @@ func ensuredirectory(path string) error {
 		err = errors.New("not a directory")
 	}
 	if os.IsNotExist(err) {
-		err = os.Mkdir(path, 0755)
+		// The parents may not exist either. A new account may not have
+		// the user's config and cache locations, like ~/.config and
+		// ~/.cache on Linux, as the system does not create them.
+		err = os.MkdirAll(path, 0755)
 	}
 	return err
 }

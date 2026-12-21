@@ -100,6 +100,99 @@ func TestSetWithPopulatedDirectory(t *testing.T) {
 	})
 }
 
+// A new account may not have the directories that the user's config and
+// cache locations are in, like ~/.config and ~/.cache on Linux. The default
+// config and cache directories must be created with their parents.
+func TestResetWithMissingParents(t *testing.T) {
+	defer workspace.Reset()
+
+	// Point every variable that os.UserConfigDir and os.UserCacheDir use,
+	// on any platform, at places that do not exist.
+	home := filepath.Join(t.TempDir(), "newuser")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
+
+	workspace.Reset()
+
+	confdir, err := workspace.ConfigDir()
+	if err != nil {
+		t.Fatalf("ConfigDir failed with: %v", err)
+	}
+	if !isdir(confdir) {
+		t.Errorf("ConfigDir returned %v, which is not a directory", confdir)
+	}
+
+	cachedir, err := workspace.CacheDir()
+	if err != nil {
+		t.Fatalf("CacheDir failed with: %v", err)
+	}
+	if !isdir(cachedir) {
+		t.Errorf("CacheDir returned %v, which is not a directory", cachedir)
+	}
+
+	cachesubdir, err := workspace.CacheSubDir(filepath.Join("images", "deeper"))
+	if err != nil {
+		t.Fatalf("CacheSubDir failed with: %v", err)
+	}
+	if !isdir(cachesubdir) {
+		t.Errorf("CacheSubDir returned %v, which is not a directory", cachesubdir)
+	}
+}
+
+// The same for a workspace path whose parents do not exist.
+func TestSetWithMissingParents(t *testing.T) {
+	defer workspace.Reset()
+
+	wdir := filepath.Join(t.TempDir(), "missing", "parents", "wksp1")
+
+	err := workspace.Set(wdir)
+	if err != nil {
+		t.Fatalf("Setting workspace to %v failed with: %v", wdir, err)
+	}
+
+	confdir, err := workspace.ConfigDir()
+	if err != nil {
+		t.Fatalf("ConfigDir failed with: %v", err)
+	}
+	if want := filepath.Join(wdir, "kutti-config"); confdir != want || !isdir(confdir) {
+		t.Errorf("ConfigDir returned %v, want existing directory %v", confdir, want)
+	}
+}
+
+// A path that has a file where a directory should be is still an error, and
+// is not changed or replaced.
+func TestSetThroughAFile(t *testing.T) {
+	defer workspace.Reset()
+
+	tdir := t.TempDir()
+	filepath1 := filepath.Join(tdir, "afile")
+	if err := os.WriteFile(filepath1, []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := workspace.Set(filepath1); err == nil {
+		t.Error("Setting the workspace to a file should have failed")
+	}
+
+	if err := workspace.Set(filepath.Join(filepath1, "below")); err == nil {
+		t.Error("Setting the workspace to a path below a file should have failed")
+	}
+
+	content, err := os.ReadFile(filepath1)
+	if err != nil || string(content) != "content" {
+		t.Errorf("the file was changed: %q, %v", content, err)
+	}
+}
+
+func isdir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 func TestWithNoPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions are not enforced on Windows")
@@ -291,10 +384,18 @@ func TestFileConfigManager(t *testing.T) {
 	// Test Load failure
 	fcm.Reset()
 
-	//confdir, err := workspace.Configdir()
-	os.RemoveAll(tdir)
+	// Replace the workspace directory with a file, so that the config
+	// directory cannot be had. Removing the directory would not do:
+	// it is created again, with any missing parents.
+	err = os.RemoveAll(tdir)
 	if err != nil {
 		t.Logf("Removing directory returned error: %v", err)
+		t.FailNow()
+	}
+
+	err = os.WriteFile(tdir, []byte("not a directory"), 0o644)
+	if err != nil {
+		t.Logf("Replacing directory with a file returned error: %v", err)
 		t.FailNow()
 	}
 
